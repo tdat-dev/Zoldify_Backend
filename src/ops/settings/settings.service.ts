@@ -3,7 +3,7 @@ import { CreateSettingDto } from './dto/create-setting.dto';
 import { UpdateSettingDto } from './dto/update-setting.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Setting } from './entities/setting.entity';
-import { Repository } from 'typeorm';
+import { Repository, In } from 'typeorm';
 
 @Injectable()
 export class SettingsService {
@@ -33,12 +33,28 @@ export class SettingsService {
         { key: 'site_name' },
         { key: 'site_description' },
         { key: 'contact_email' },
+        { key: 'contact_phone' },
+        { key: 'contact_address' },
+        { key: 'contact_facebook' },
+        { key: 'contact_zalo' },
         { key: 'maintenance_mode' },
       ],
     });
     const map: Record<string, string> = { maintenance_mode: 'false' };
     for (const s of settings) {
       map[s.key] = s.value;
+    }
+    return map;
+  }
+
+  async getMany(keys: string[]): Promise<Record<string, string>> {
+    if (keys.length === 0) return {};
+    const rows = await this.settingRepository.find({
+      where: { key: In(keys) },
+    });
+    const map: Record<string, string> = {};
+    for (const r of rows) {
+      map[r.key] = r.value;
     }
     return map;
   }

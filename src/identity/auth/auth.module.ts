@@ -12,6 +12,8 @@ import { UsersModule } from '@identity/users/users.module';
 import { User } from '@identity/users/entities/user.entity';
 import { UserSession } from './entities/user-session.entity';
 import { mailerConfig } from '../../common/mailer.config';
+import { SettingsModule } from '@ops/settings/settings.module';
+import { SettingsService } from '@ops/settings/settings.service';
 
 @Module({
   imports: [
@@ -27,9 +29,9 @@ import { mailerConfig } from '../../common/mailer.config';
     // chép tay và đã lệch: bản này thiếu `defaults.from`, nên mail OTP đi ra
     // không có người gửi dù SMTP điền đúng. Nay cả hai gọi chung một hàm.
     MailerModule.forRootAsync({
-      imports: [ConfigModule],
+      imports: [ConfigModule, SettingsModule],
       useFactory: mailerConfig,
-      inject: [ConfigService],
+      inject: [ConfigService, SettingsService],
     }),
     PassportModule,
     JwtModule.registerAsync({

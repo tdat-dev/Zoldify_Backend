@@ -9,6 +9,7 @@ import { Wallet } from '@money/wallets/entities/wallet.entity';
 import { NotificationsModule } from '@messaging/notifications/notifications.module';
 import { EscrowsModule } from '@money/escrows/escrows.module';
 import { LedgerModule } from '@money/ledger/ledger.module';
+import { SettingsModule } from '@ops/settings/settings.module';
 
 @Module({
   imports: [
@@ -16,6 +17,7 @@ import { LedgerModule } from '@money/ledger/ledger.module';
     NotificationsModule,
     EscrowsModule,
     LedgerModule,
+    SettingsModule,
   ],
   controllers: [PayosController],
   providers: [PayosService],

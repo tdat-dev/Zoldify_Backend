@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -28,6 +29,7 @@ import {
 import { OrderStatus } from '@ordering/orders/entities/order.entity';
 import { User, UserRole } from '@identity/users/entities/user.entity';
 import { NotificationsService } from '@messaging/notifications/notifications.service';
+import { SettingsService } from '@ops/settings/settings.service';
 import { NotificationType } from '@messaging/notifications/entities/notification.entity';
 import { siteUrlChinh } from '@common/site-url';
 import type { IUser } from '@identity/users/users.interface';
@@ -81,7 +83,9 @@ export class PayosService {
    * thì từ chối MỌI webhook. Không ném lúc khởi động vì máy chủ thiếu khoá PayOS
    * vẫn phải bán được đơn COD; thay vào đó log lỗi ngay khi dựng service.
    */
-  private readonly webhookKhongCoKhoa: boolean;
+  private webhookKhongCoKhoa: boolean;
+  private payosKeySig = '';
+  private payosCheckedAt = 0;
 
   constructor(
     private readonly configService: ConfigService,
@@ -102,6 +106,7 @@ export class PayosService {
     private readonly dataSource: DataSource,
     private readonly ledgerService: LedgerService,
     private readonly escrowsService: EscrowsService,
+    @Optional() private readonly settingsService?: SettingsService,
   ) {
     const clientId = this.configService.get<string>('PAYOS_CLIENT_ID') || '';
     const apiKey = this.configService.get<string>('PAYOS_API_KEY') || '';
@@ -119,7 +124,52 @@ export class PayosService {
       'https://api-merchant.payos.vn';
 
     this.isMock = this.configService.get<string>('PAYOS_MOCK') === 'true';
+    this.payosKeySig = `${clientId}|${apiKey}|${checksumKey}`;
     this.payos = new PayOS({ clientId, apiKey, checksumKey, baseURL });
+  }
+
+  /**
+   * Ưu tiên khoá PayOS lưu trong bảng settings (Admin), fallback về .env.
+   * Cache 30 giây để tránh query DB ở mỗi thao tác thanh toán.
+   */
+  private async getPayosClient(): Promise<PayOS> {
+    if (!this.settingsService) return this.payos;
+    const now = Date.now();
+    if (now - this.payosCheckedAt < 30_000) return this.payos;
+    this.payosCheckedAt = now;
+
+    try {
+      const db = await this.settingsService.getMany([
+        'payos_client_id',
+        'payos_api_key',
+        'payos_checksum_key',
+      ]);
+      const clientId =
+        db.payos_client_id?.trim() ||
+        this.configService.get<string>('PAYOS_CLIENT_ID') ||
+        '';
+      const apiKey =
+        db.payos_api_key?.trim() ||
+        this.configService.get<string>('PAYOS_API_KEY') ||
+        '';
+      const checksumKey =
+        db.payos_checksum_key?.trim() ||
+        this.configService.get<string>('PAYOS_CHECKSUM_KEY') ||
+        '';
+
+      const sig = `${clientId}|${apiKey}|${checksumKey}`;
+      if (sig !== this.payosKeySig) {
+        this.payosKeySig = sig;
+        this.webhookKhongCoKhoa = !checksumKey.trim();
+        const baseURL =
+          this.configService.get<string>('PAYOS_HOST') ||
+          'https://api-merchant.payos.vn';
+        this.payos = new PayOS({ clientId, apiKey, checksumKey, baseURL });
+      }
+    } catch {
+      // Nếu lỗi đọc settings thì giữ nguyên client hiện tại từ .env
+    }
+    return this.payos;
   }
 
   // ============ ORDER PAYMENT ============
@@ -313,7 +363,8 @@ export class PayosService {
       };
     } else {
       try {
-        link = await this.payos.paymentRequests.create(yeuCau);
+        const payos = await this.getPayosClient();
+        link = await payos.paymentRequests.create(yeuCau);
       } catch (err) {
         await this.paymentRepository.update(payment.id, {
           status: PaymentStatus.FAILED,
@@ -406,7 +457,8 @@ export class PayosService {
             : 'PENDING';
     } else {
       try {
-        const link = await this.payos.paymentRequests.get(Number(payosOrderCode));
+        const payos = await this.getPayosClient();
+        const link = await payos.paymentRequests.get(Number(payosOrderCode));
         payosStatus = link.status;
         // Hạn hết hiệu lực lấy SỐNG từ PayOS chứ không lưu cột riêng: nó do PayOS
         // quyết, lưu lại là tự tạo thêm một nguồn sự thật thứ hai để lệch.
@@ -470,7 +522,8 @@ export class PayosService {
     // Gọi PayOS API để lấy status thật
     let link: PaymentLink;
     try {
-      link = await this.payos.paymentRequests.get(
+      const payos = await this.getPayosClient();
+      link = await payos.paymentRequests.get(
         Number(payment.payos_order_code),
       );
     } catch (e: any) {
@@ -563,7 +616,8 @@ export class PayosService {
       );
     }
     if (!this.isMock) {
-      await this.payos.paymentRequests.cancel(
+      const payos = await this.getPayosClient();
+      await payos.paymentRequests.cancel(
         Number(payosOrderCode),
         'User cancelled',
       );
@@ -648,7 +702,8 @@ export class PayosService {
       if (!payment.payos_order_code) continue;
       try {
         if (!this.isMock) {
-          await this.payos.paymentRequests.cancel(
+          const payos = await this.getPayosClient();
+          await payos.paymentRequests.cancel(
             Number(payment.payos_order_code),
             'Order cancelled',
           );
@@ -689,6 +744,7 @@ export class PayosService {
    * gửi thông báo hỏng thì không được phép làm rollback tiền.
    */
   async handleWebhook(rawBody: any) {
+    const payos = await this.getPayosClient();
     // Đóng trước khi chạm SDK: không có khoá thì không có cách nào phân biệt
     // webhook thật với webhook giả (xem webhookKhongCoKhoa).
     if (this.webhookKhongCoKhoa) {
@@ -699,7 +755,7 @@ export class PayosService {
     }
     let webhookData: WebhookData;
     try {
-      webhookData = await this.payos.webhooks.verify(rawBody);
+      webhookData = await payos.webhooks.verify(rawBody);
     } catch (err: any) {
       this.logger.warn(`Chữ ký webhook không hợp lệ: ${err.message}`);
       return { success: false, message: 'Invalid signature' };

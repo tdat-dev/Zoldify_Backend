@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import type { SettingsService } from '@ops/settings/settings.service';
 
 /**
  * Cấu hình gửi mail — nguồn DUY NHẤT.
@@ -25,23 +26,52 @@ import { ConfigService } from '@nestjs/config';
  * không thì SPF trượt và thư rơi vào spam. Bản ghi TXT của tên miền cần có
  * `include:_spf.google.com`.
  */
-export function mailerConfig(configService: ConfigService) {
-  const user = configService.get<string>('EMAIL_USER');
-  // Chưa khai EMAIL_FROM thì gửi bằng chính tài khoản đăng nhập — luôn hợp lệ,
-  // chỉ là không đẹp. Không bao giờ để trống, vì thiếu From là nodemailer ném
-  // lỗi ngay ở khâu dựng phong bì.
-  const from = configService.get<string>('EMAIL_FROM') || user;
+export async function mailerConfig(
+  configService: ConfigService,
+  settingsService?: SettingsService,
+) {
+  let db: Record<string, string> = {};
+  if (settingsService) {
+    try {
+      db = await settingsService.getMany([
+        'smtp_host',
+        'smtp_port',
+        'smtp_user',
+        'smtp_pass',
+        'smtp_from_name',
+        'smtp_from_email',
+      ]);
+    } catch {
+      // Nếu DB chưa sẵn sàng lúc boot thì fallback về biến môi trường
+    }
+  }
+
+  const host =
+    db.smtp_host?.trim() ||
+    configService.get<string>('EMAIL_HOST') ||
+    'smtp.gmail.com';
+  const port =
+    Number(db.smtp_port?.trim() || configService.get('EMAIL_PORT')) || 587;
+  const user =
+    db.smtp_user?.trim() || configService.get<string>('EMAIL_USER');
+  const pass =
+    db.smtp_pass?.trim() || configService.get<string>('EMAIL_APP_PASSWORD');
+  const fromEmail =
+    db.smtp_from_email?.trim() ||
+    configService.get<string>('EMAIL_FROM') ||
+    user;
+  const fromName = db.smtp_from_name?.trim() || 'Zoldify';
 
   return {
     transport: {
-      host: configService.get<string>('EMAIL_HOST') || 'smtp.gmail.com',
-      port: Number(configService.get('EMAIL_PORT')) || 587,
+      host,
+      port,
       // Cổng 465 nói SMTP qua TLS ngay từ đầu; 587 mở trần rồi nâng cấp bằng
       // STARTTLS. Đặt cứng `secure: false` như bản cũ thì ai chuyển sang 465
       // sẽ treo cho tới lúc hết giờ, không có thông báo nào.
-      secure: Number(configService.get('EMAIL_PORT')) === 465,
-      auth: { user, pass: configService.get<string>('EMAIL_APP_PASSWORD') },
+      secure: port === 465,
+      auth: { user, pass },
     },
-    defaults: { from: `"Zoldify" <${from}>` },
+    defaults: { from: `"${fromName}" <${fromEmail}>` },
   };
 }
