@@ -18,6 +18,7 @@ import { SettingsService } from '@ops/settings/settings.service';
 @Module({
   imports: [
     UsersModule,
+    SettingsModule,
     TypeOrmModule.forFeature([User, UserSession]),
     // KHÔNG khai CacheModule ở đây. AuthService phải lấy cache Redis toàn cục
     // của AppModule, vì OTP và dấu ân hạn refresh phải thấy được từ mọi bản api.

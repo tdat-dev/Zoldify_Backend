@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -18,6 +19,9 @@ import { UserSession, phienConSong } from './entities/user-session.entity';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { MailerService } from '@nestjs-modules/mailer';
+import * as nodemailer from 'nodemailer';
+import { SettingsService } from '@ops/settings/settings.service';
+import { mailerConfig } from '../../common/mailer.config';
 import { createHash, randomInt, randomUUID } from 'crypto';
 import { emailChuanHoaHoacLoi } from '@common/email';
 
@@ -82,8 +86,54 @@ export class AuthService {
    * Câu trả về cho người dùng vẫn giữ nguyên (đừng phơi cấu hình SMTP ra
    * ngoài), nhưng lỗi thật thì vào log của máy chủ.
    */
+  private smtpSig = '';
+  private smtpCheckedAt = 0;
+  private smtpTransport: nodemailer.Transporter | null = null;
+  private smtpFrom = '';
+
   private async send(to: string, subject: string, html: string) {
     try {
+      if (this.settingsService) {
+        const now = Date.now();
+        if (now - this.smtpCheckedAt >= 30_000) {
+          this.smtpCheckedAt = now;
+          const db = await this.settingsService
+            .getMany([
+              'smtp_host',
+              'smtp_port',
+              'smtp_user',
+              'smtp_pass',
+              'smtp_from_name',
+              'smtp_from_email',
+            ])
+            .catch(() => ({} as Record<string, string>));
+
+          const hasDbSmtp = Object.values(db).some((v) => v?.trim());
+          if (hasDbSmtp) {
+            const cfg = await mailerConfig(this.configService, this.settingsService);
+            const sig = JSON.stringify(cfg);
+            if (sig !== this.smtpSig) {
+              this.smtpSig = sig;
+              this.smtpTransport = nodemailer.createTransport(cfg.transport);
+              this.smtpFrom = cfg.defaults.from;
+            }
+          } else {
+            this.smtpSig = '';
+            this.smtpTransport = null;
+          }
+        }
+
+        if (this.smtpTransport) {
+          await this.smtpTransport.sendMail({
+            from: this.smtpFrom,
+            to,
+            subject,
+            html,
+          });
+          return;
+        }
+      }
+
       await this.mailerService.sendMail({ to, subject, html });
     } catch (err: any) {
       this.logger.error(
@@ -108,6 +158,7 @@ export class AuthService {
     private readonly mailerService: MailerService,
     @InjectRepository(UserSession)
     private readonly phienRepository: Repository<UserSession>,
+    @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
   /**
