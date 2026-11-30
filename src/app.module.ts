@@ -44,7 +44,6 @@ import { TaiKhoanModule } from '@ops/tai-khoan/tai-khoan.module';
 import { StockEventsModule } from '@catalog/stock/stock-events.module';
 import { StockModule } from '@catalog/stock/stock.module';
 import { SettingsModule } from '@ops/settings/settings.module';
-import { SettingsService } from '@ops/settings/settings.service';
 import { WithdrawalsModule } from '@money/withdrawals/withdrawals.module';
 import { LedgerModule } from '@money/ledger/ledger.module';
 import { AdminAuditInterceptor } from '@ops/admin/admin-audit.interceptor';
@@ -162,9 +161,9 @@ import { RecommendationsModule } from '@catalog/recommendations/recommendations.
     // mà file mẫu vẫn ghi là đọc được — đổi sang nhà cung cấp khác thì hai biến
     // đó im lặng không có tác dụng.
     MailerModule.forRootAsync({
-      imports: [ConfigModule, FollowsModule, SettingsModule],
+      imports: [ConfigModule, FollowsModule],
       useFactory: mailerConfig,
-      inject: [ConfigService, SettingsService],
+      inject: [ConfigService],
     }),
     FollowsModule,
     ShopModule,

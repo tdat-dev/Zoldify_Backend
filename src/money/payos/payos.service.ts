@@ -4,7 +4,6 @@ import {
   NotFoundException,
   BadRequestException,
   ForbiddenException,
-  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
@@ -29,7 +28,6 @@ import {
 import { OrderStatus } from '@ordering/orders/entities/order.entity';
 import { User, UserRole } from '@identity/users/entities/user.entity';
 import { NotificationsService } from '@messaging/notifications/notifications.service';
-import { SettingsService } from '@ops/settings/settings.service';
 import { NotificationType } from '@messaging/notifications/entities/notification.entity';
 import { siteUrlChinh } from '@common/site-url';
 import type { IUser } from '@identity/users/users.interface';
@@ -106,7 +104,6 @@ export class PayosService {
     private readonly dataSource: DataSource,
     private readonly ledgerService: LedgerService,
     private readonly escrowsService: EscrowsService,
-    @Optional() private readonly settingsService?: SettingsService,
   ) {
     const clientId = this.configService.get<string>('PAYOS_CLIENT_ID') || '';
     const apiKey = this.configService.get<string>('PAYOS_API_KEY') || '';
@@ -133,17 +130,20 @@ export class PayosService {
    * Cache 30 giây để tránh query DB ở mỗi thao tác thanh toán.
    */
   private async getPayosClient(): Promise<PayOS> {
-    if (!this.settingsService) return this.payos;
+    if (typeof (this.dataSource as { query?: unknown })?.query !== 'function') {
+      return this.payos;
+    }
     const now = Date.now();
     if (now - this.payosCheckedAt < 30_000) return this.payos;
     this.payosCheckedAt = now;
 
     try {
-      const db = await this.settingsService.getMany([
-        'payos_client_id',
-        'payos_api_key',
-        'payos_checksum_key',
-      ]);
+      const rows = (await this.dataSource.query(
+        'SELECT `key`, `value` FROM settings WHERE `key` IN (?, ?, ?)',
+        ['payos_client_id', 'payos_api_key', 'payos_checksum_key'],
+      )) as Array<{ key: string; value: string }>;
+      const db: Record<string, string> = {};
+      for (const r of rows) db[r.key] = r.value;
       const clientId =
         db.payos_client_id?.trim() ||
         this.configService.get<string>('PAYOS_CLIENT_ID') ||

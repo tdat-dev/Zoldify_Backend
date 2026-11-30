@@ -5,7 +5,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -20,8 +19,6 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
 import { MailerService } from '@nestjs-modules/mailer';
 import * as nodemailer from 'nodemailer';
-import { SettingsService } from '@ops/settings/settings.service';
-import { mailerConfig } from '../../common/mailer.config';
 import { createHash, randomInt, randomUUID } from 'crypto';
 import { emailChuanHoaHoacLoi } from '@common/email';
 
@@ -93,29 +90,60 @@ export class AuthService {
 
   private async send(to: string, subject: string, html: string) {
     try {
-      if (this.settingsService) {
+      const manager = (this.userRepository as { manager?: { query?: Function } })
+        ?.manager;
+      if (typeof manager?.query === 'function') {
         const now = Date.now();
         if (now - this.smtpCheckedAt >= 30_000) {
           this.smtpCheckedAt = now;
-          const db = await this.settingsService
-            .getMany([
-              'smtp_host',
-              'smtp_port',
-              'smtp_user',
-              'smtp_pass',
-              'smtp_from_name',
-              'smtp_from_email',
-            ])
-            .catch(() => ({} as Record<string, string>));
+          const rows = (await manager
+            .query(
+              'SELECT `key`, `value` FROM settings WHERE `key` IN (?, ?, ?, ?, ?, ?)',
+              [
+                'smtp_host',
+                'smtp_port',
+                'smtp_user',
+                'smtp_pass',
+                'smtp_from_name',
+                'smtp_from_email',
+              ],
+            )
+            .catch(() => [])) as Array<{ key: string; value: string }>;
+          const db: Record<string, string> = {};
+          for (const r of rows) db[r.key] = r.value;
 
           const hasDbSmtp = Object.values(db).some((v) => v?.trim());
           if (hasDbSmtp) {
-            const cfg = await mailerConfig(this.configService, this.settingsService);
-            const sig = JSON.stringify(cfg);
+            const host =
+              db.smtp_host?.trim() ||
+              this.configService.get<string>('EMAIL_HOST') ||
+              'smtp.gmail.com';
+            const port =
+              Number(
+                db.smtp_port?.trim() || this.configService.get('EMAIL_PORT'),
+              ) || 587;
+            const user =
+              db.smtp_user?.trim() ||
+              this.configService.get<string>('EMAIL_USER');
+            const pass =
+              db.smtp_pass?.trim() ||
+              this.configService.get<string>('EMAIL_APP_PASSWORD');
+            const fromEmail =
+              db.smtp_from_email?.trim() ||
+              this.configService.get<string>('EMAIL_FROM') ||
+              user;
+            const fromName = db.smtp_from_name?.trim() || 'Zoldify';
+            const sig = `${host}|${port}|${user}|${pass}|${fromName}|${fromEmail}`;
+
             if (sig !== this.smtpSig) {
               this.smtpSig = sig;
-              this.smtpTransport = nodemailer.createTransport(cfg.transport);
-              this.smtpFrom = cfg.defaults.from;
+              this.smtpTransport = nodemailer.createTransport({
+                host,
+                port,
+                secure: port === 465,
+                auth: { user, pass },
+              });
+              this.smtpFrom = `"${fromName}" <${fromEmail}>`;
             }
           } else {
             this.smtpSig = '';
@@ -158,7 +186,6 @@ export class AuthService {
     private readonly mailerService: MailerService,
     @InjectRepository(UserSession)
     private readonly phienRepository: Repository<UserSession>,
-    @Optional() private readonly settingsService?: SettingsService,
   ) {}
 
   /**
