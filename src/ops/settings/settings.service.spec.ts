@@ -97,11 +97,15 @@ describe('SettingsService — cài đặt công khai không được rò', () =>
     expect(JSON.stringify(cong_khai)).not.toContain('cung-khong-duoc-lo');
   });
 
-  it('trả đủ bốn khoá công khai khi có đủ', async () => {
+  it('trả đủ các khoá công khai khi có đủ', async () => {
     await settings.update({
       site_name: 'Zoldify',
       site_description: 'Sàn C2C',
       contact_email: 'hello@zoldify.com',
+      contact_phone: '0909123456',
+      contact_address: 'TP.HCM',
+      contact_facebook: 'https://facebook.com/zoldify',
+      contact_zalo: 'https://zalo.me/zoldify',
       maintenance_mode: 'true',
     });
 
@@ -110,6 +114,10 @@ describe('SettingsService — cài đặt công khai không được rò', () =>
       site_name: 'Zoldify',
       site_description: 'Sàn C2C',
       contact_email: 'hello@zoldify.com',
+      contact_phone: '0909123456',
+      contact_address: 'TP.HCM',
+      contact_facebook: 'https://facebook.com/zoldify',
+      contact_zalo: 'https://zalo.me/zoldify',
       maintenance_mode: 'true',
     });
   });
